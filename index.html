@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Schneemann-Suche</title>
+<link rel="icon" href="bilder/schneemann.png">
+<link rel="apple-touch-icon" href="bilder/schneemann.png">
+<style>
+  :root { --himmel: #bfe3ff; }
+  [hidden] { display: none !important; }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    font-family: ui-rounded, "Arial Rounded MT Bold", "Nunito", system-ui, sans-serif;
+    color: #1d3557;
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+  #spiel {
+    position: fixed; inset: 0; overflow: hidden;
+    background: linear-gradient(to bottom, var(--himmel) 0%, #ffffff 85%);
+  }
+
+  /* Schneeflocken im Hintergrund */
+  .flocke {
+    position: absolute; top: -12vh; opacity: .75; pointer-events: none;
+    animation: fallen linear infinite;
+  }
+  @keyframes fallen {
+    from { transform: translate(0, 0) rotate(0deg); }
+    to   { transform: translate(var(--wind), 125vh) rotate(var(--dreh)); }
+  }
+
+  /* Schneeboden */
+  #boden {
+    position: absolute; left: -5%; right: -5%; bottom: 0; height: 15vh;
+    background: #eef1f4;
+    border-radius: 50% 50% 0 0 / 30% 30% 0 0;
+    box-shadow: inset 0 6px 0 #ffffff;
+    z-index: 5;
+  }
+
+  /* Bäume und Schneemänner */
+  .platz { position: absolute; bottom: 9vh; }
+  .platz img { position: absolute; bottom: 0; pointer-events: none; display: block; }
+  .baum { width: 100%; height: 100%; z-index: 3; transform-origin: 50% 100%; }
+  .baum.wackeln { animation: wackeln .35s ease-in-out; }
+  @keyframes wackeln {
+    0%,100% { transform: rotate(0); } 30% { transform: rotate(2.5deg); } 70% { transform: rotate(-2deg); }
+  }
+  .sm {
+    z-index: 2; opacity: 0; left: 40%;
+    transform: translateX(-50%) translateY(6%);
+    transition: transform .22s cubic-bezier(.2,.9,.3,1.3), opacity .12s;
+    cursor: pointer;
+  }
+  .sm.raus {
+    opacity: 1; pointer-events: auto;
+    transform: translateX(calc(-50% + var(--weg))) rotate(var(--kipp));
+  }
+  .sm.getroffen {
+    opacity: 0; pointer-events: none;
+    transform: translateX(calc(-50% + var(--weg))) translateY(-40%) scale(.4) rotate(360deg);
+    transition: transform .4s ease-in, opacity .4s ease-in;
+  }
+
+  /* Treffer-Effekte */
+  .krumel {
+    position: absolute; width: 12px; height: 12px; border-radius: 50%;
+    background: #fff; box-shadow: 0 0 0 2px #cfe3f5; z-index: 20; pointer-events: none;
+    animation: krumel .6s ease-out forwards;
+  }
+  @keyframes krumel { to { transform: translate(var(--dx), var(--dy)) scale(.3); opacity: 0; } }
+  .plus {
+    position: absolute; z-index: 21; pointer-events: none;
+    font-size: clamp(22px, 4vw, 40px); font-weight: 900; color: #e76f51;
+    text-shadow: 0 2px 0 #fff, 0 0 8px #fff;
+    animation: plus .8s ease-out forwards;
+  }
+  @keyframes plus { from { transform: translate(-50%, 0); } to { transform: translate(-50%, -70px); opacity: 0; } }
+
+  /* Anzeige oben */
+  #anzeige {
+    position: absolute; z-index: 30; left: 0; right: 0;
+    top: max(10px, env(safe-area-inset-top));
+    display: flex; justify-content: center; gap: 10px; flex-wrap: wrap;
+    padding-inline: 12px; pointer-events: none;
+  }
+  .kachel {
+    background: rgba(255,255,255,.9); border: 3px solid #1d3557; border-radius: 18px;
+    padding: 6px 16px; font-weight: 900; font-size: clamp(16px, 2.6vw, 26px);
+    display: flex; align-items: center; gap: 8px;
+    box-shadow: 0 4px 0 #1d3557;
+  }
+  .kachel img { height: 1.4em; }
+  #zeitbalken { width: clamp(80px, 16vw, 200px); height: 14px; border-radius: 8px; background: #dde6ee; overflow: hidden; }
+  #zeitfuell { height: 100%; width: 100%; background: #2a9d8f; transition: background .3s; }
+  #zeitfuell.knapp { background: #e63946; }
+  .zaehler-plopp { animation: plopp .25s ease-out; }
+  @keyframes plopp { 50% { transform: scale(1.18); } }
+
+  /* Bildschirme (Start, Level geschafft, Zeit um) */
+  .schirm {
+    position: absolute; inset: 0; z-index: 50;
+    display: flex; align-items: center; justify-content: center; padding: 20px;
+    background: rgba(29, 53, 87, .35); backdrop-filter: blur(3px);
+  }
+  .karte {
+    background: #fff; border: 4px solid #1d3557; border-radius: 28px;
+    box-shadow: 0 8px 0 #1d3557;
+    padding: clamp(18px, 4vw, 36px); width: min(560px, 100%); text-align: center;
+    max-height: 100%; overflow: auto;
+    animation: rein .35s cubic-bezier(.2,.9,.3,1.3);
+  }
+  @keyframes rein { from { transform: scale(.8); opacity: 0; } }
+  .karte img.gross { height: clamp(90px, 22vh, 170px); }
+  .karte h1 { margin: .2em 0; font-size: clamp(28px, 6vw, 48px); line-height: 1.05; }
+  .karte p { font-size: clamp(16px, 2.6vw, 21px); margin: .5em 0; line-height: 1.35; }
+  .klein { font-size: 15px !important; color: #5c6f82; }
+  button.los {
+    font: inherit; font-weight: 900; font-size: clamp(20px, 3.5vw, 28px);
+    margin-top: 14px; padding: 14px 38px; border-radius: 999px; cursor: pointer;
+    background: #e76f51; color: #fff; border: 4px solid #1d3557; box-shadow: 0 6px 0 #1d3557;
+  }
+  button.los:active { transform: translateY(4px); box-shadow: 0 2px 0 #1d3557; }
+  .level-punkte { display: flex; justify-content: center; gap: 10px; margin: 10px 0; }
+  .level-punkte span {
+    width: 40px; height: 40px; border-radius: 50%; border: 3px solid #1d3557;
+    display: grid; place-items: center; font-weight: 900; background: #fff;
+  }
+  .level-punkte span.ok { background: #2a9d8f; color: #fff; }
+
+  #quer {
+    display: none; position: absolute; z-index: 60; inset: 0; background: var(--himmel);
+    align-items: center; justify-content: center; text-align: center; padding: 30px;
+    font-size: 22px; font-weight: 900;
+  }
+  @media (orientation: portrait) and (max-width: 600px) { #quer { display: flex; } }
+</style>
+</head>
+<body>
+<div id="spiel">
+  <div id="flocken"></div>
+  <div id="wald"></div>
+  <div id="boden"></div>
+
+  <div id="anzeige" hidden>
+    <div class="kachel">Level <span id="levelNr">1</span></div>
+    <div class="kachel" id="zaehlerKachel"><img src="bilder/schneemann.png" alt=""> <span id="gefunden">0</span>&nbsp;/&nbsp;<span id="ziel">20</span></div>
+    <div class="kachel"><span id="sekunden">60</span>s <div id="zeitbalken"><div id="zeitfuell"></div></div></div>
+  </div>
+
+  <div class="schirm" id="startSchirm">
+    <div class="karte">
+      <img class="gross" src="bilder/schneemann.png" alt="Schneemann">
+      <h1 id="titel">Schneemann-Suche</h1>
+      <p>Die Schneemänner verstecken sich hinter den Bäumen. Wenn einer hervorguckt: <b>schnell antippen!</b></p>
+      <p>Finde <b><span class="zielText">20</span> Schneemänner</b> in <b><span class="zeitText">60</span> Sekunden</b>.</p>
+      <div class="level-punkte" id="startLevel"></div>
+      <button class="los" id="startKnopf">Los geht's!</button>
+      <p class="klein" id="rekord"></p>
+      <p class="klein">Erfunden und gezeichnet von <span id="erfinder">Klasse 5</span></p>
+    </div>
+  </div>
+
+  <div class="schirm" id="infoSchirm" hidden>
+    <div class="karte">
+      <img class="gross" id="infoBild" src="bilder/schneemann.png" alt="">
+      <h1 id="infoTitel"></h1>
+      <p id="infoText"></p>
+      <div class="level-punkte" id="infoLevel"></div>
+      <button class="los" id="infoKnopf"></button>
+    </div>
+  </div>
+
+  <div id="quer">Dreh dein Handy quer,<br>dann passt der ganze Wald drauf!</div>
+</div>
+
+<script>
+// =====================================================================
+//  EINSTELLUNGEN: Hier dürft ihr ändern!
+//  Zahl ändern, Datei speichern, Seite neu laden. Fertig.
+// =====================================================================
+
+const SPIELNAME = "Schneemann-Suche";   // Name des Spiels
+const ERFINDER  = "Klasse 5";           // Wer hat das Spiel erfunden?
+
+const ZEIT_SEKUNDEN      = 60;   // So viele Sekunden hast du pro Level
+const SCHNEEMAENNER_ZIEL = 20;   // So viele Schneemänner musst du finden
+
+const HIMMELFARBE = "#bfe3ff";   // Farbe vom Himmel (z.B. "#ffd6e0" für rosa)
+const TON_AN      = true;        // true = Plopp-Geräusch, false = leise
+
+// Die Level. Ihr könnt Zahlen ändern oder ein neues Level dazuschreiben.
+//   baeume       = wie viele Bäume im Wald stehen
+//   sichtbar     = wie lange ein Schneemann rausguckt (1000 = 1 Sekunde)
+//   abstand      = wie oft ein neuer Schneemann kommt (kleiner = öfter)
+//   gleichzeitig = wie viele Schneemänner auf einmal rausgucken dürfen
+const LEVEL = [
+  { baeume: 5, sichtbar: 1700, abstand: 1100, gleichzeitig: 2 },
+  { baeume: 7, sichtbar: 1250, abstand:  850, gleichzeitig: 2 },
+  { baeume: 9, sichtbar:  900, abstand:  650, gleichzeitig: 3 },
+];
+
+// =====================================================================
+//  Ab hier steckt das Spiel selbst. Ändern auf eigene Gefahr :-)
+// =====================================================================
+
+const $ = (id) => document.getElementById(id);
+const spielEl = $("spiel");
+const waldEl  = $("wald");
+
+const BAUM_SEITE = 308 / 491;    // Breite geteilt durch Höhe vom Baumbild
+const SM_SEITE   = 333 / 425;    // Breite geteilt durch Höhe vom Schneemannbild
+
+let levelIndex = 0;
+let gefunden   = 0;
+let restMs     = 0;
+let laeuft     = false;
+let baeume     = [];             // { platz, baumImg, smImg, aktiv, restSichtbar, richtung }
+let naechsterIn = 0;
+let letzterBaum = -1;
+let letzteZeit  = 0;
+
+// ---------- Speicher für den Rekord (klappt nicht in jedem Browser) ----------
+function rekordLesen() {
+  try { return JSON.parse(localStorage.getItem("schneemann-rekord")) || { level: 0 }; }
+  catch (e) { return { level: 0 }; }
+}
+function rekordSpeichern(level) {
+  try {
+    if (level > rekordLesen().level) {
+      localStorage.setItem("schneemann-rekord", JSON.stringify({ level }));
+    }
+  } catch (e) { /* ohne Speicher geht das Spiel trotzdem */ }
+}
+
+// ---------- Plopp-Geräusch ----------
+let audio = null;
+function plopp() {
+  if (!TON_AN) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    const osc = audio.createOscillator();
+    const lautst = audio.createGain();
+    const t = audio.currentTime;
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(700, t);
+    osc.frequency.exponentialRampToValueAtTime(220, t + 0.15);
+    lautst.gain.setValueAtTime(0.35, t);
+    lautst.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    osc.connect(lautst).connect(audio.destination);
+    osc.start(t);
+    osc.stop(t + 0.2);
+  } catch (e) { /* kein Ton möglich, egal */ }
+}
+
+// ---------- Schneeflocken ----------
+function flockenMachen() {
+  const box = $("flocken");
+  for (let i = 0; i < 22; i++) {
+    const f = document.createElement("img");
+    f.src = "bilder/flocke.png";
+    f.alt = "";
+    f.className = "flocke";
+    const groesse = 22 + Math.random() * 40;
+    f.style.width = groesse + "px";
+    f.style.left = Math.random() * 100 + "vw";
+    f.style.animationDuration = 9 + Math.random() * 10 + "s";
+    f.style.animationDelay = -Math.random() * 19 + "s";
+    f.style.setProperty("--wind", (Math.random() * 16 - 8) + "vw");
+    f.style.setProperty("--dreh", (Math.random() * 360 - 180) + "deg");
+    box.appendChild(f);
+  }
+}
+
+// ---------- Wald aufbauen ----------
+function waldBauen(anzahl) {
+  waldEl.innerHTML = "";
+  baeume = [];
+  for (let i = 0; i < anzahl; i++) {
+    const platz = document.createElement("div");
+    platz.className = "platz";
+    const smImg = document.createElement("img");
+    smImg.src = "bilder/schneemann.png";
+    smImg.alt = "Schneemann";
+    smImg.className = "sm";
+    smImg.draggable = false;
+    const baumImg = document.createElement("img");
+    baumImg.src = "bilder/baum.png";
+    baumImg.alt = "";
+    baumImg.className = "baum";
+    baumImg.draggable = false;
+    platz.append(smImg, baumImg);
+    waldEl.appendChild(platz);
+
+    const baum = {
+      platz, baumImg, smImg,
+      aktiv: false, restSichtbar: 0, richtung: 1,
+      groesse: 0.82 + Math.random() * 0.28,
+      versatz: Math.random() * 0.3 - 0.15,
+    };
+    smImg.addEventListener("pointerdown", (ev) => treffer(baum, ev));
+    baeume.push(baum);
+  }
+  waldAnordnen();
+}
+
+function waldAnordnen() {
+  const B = spielEl.clientWidth;
+  const H = spielEl.clientHeight;
+  const n = baeume.length;
+  if (!n) return;
+  const feld = B / n;
+  baeume.forEach((baum, i) => {
+    const hoehe = Math.min(H * 0.6, (feld * 1.05) / BAUM_SEITE) * baum.groesse;
+    const breite = hoehe * BAUM_SEITE;
+    const mitte = feld * (i + 0.5 + baum.versatz);
+    Object.assign(baum.platz.style, {
+      width: breite + "px",
+      height: hoehe + "px",
+      left: (mitte - breite / 2) + "px",
+    });
+    const smHoehe = hoehe * 0.5;
+    baum.smImg.style.height = smHoehe + "px";
+    baum.smBreite = smHoehe * SM_SEITE;
+    baum.breite = breite;
+  });
+}
+
+// ---------- Schneemann raus und rein ----------
+function rausgucken(baum, sichtbar) {
+  baum.aktiv = true;
+  baum.restSichtbar = sichtbar;
+  const nr = baeume.indexOf(baum);
+  if (nr === 0) baum.richtung = 1;                        // ganz links: nach rechts gucken
+  else if (nr === baeume.length - 1) baum.richtung = -1;  // ganz rechts: nach links gucken
+  else baum.richtung = Math.random() < 0.5 ? -1 : 1;
+  const weg = baum.richtung * (baum.breite * 0.32 + baum.smBreite * 0.35);
+  baum.smImg.style.setProperty("--weg", weg + "px");
+  baum.smImg.style.setProperty("--kipp", baum.richtung * 7 + "deg");
+  baum.smImg.classList.remove("getroffen");
+  baum.smImg.classList.add("raus");
+  baum.baumImg.classList.remove("wackeln");
+  void baum.baumImg.offsetWidth;            // Animation neu starten
+  baum.baumImg.classList.add("wackeln");
+}
+
+function verstecken(baum) {
+  baum.aktiv = false;
+  baum.smImg.classList.remove("raus");
+}
+
+function treffer(baum, ev) {
+  if (!laeuft || !baum.aktiv) return;
+  ev.preventDefault();
+  baum.aktiv = false;
+  baum.smImg.classList.add("getroffen");
+  baum.smImg.classList.remove("raus");
+  setTimeout(() => baum.smImg.classList.remove("getroffen"), 420);
+
+  gefunden++;
+  plopp();
+  effekt(ev.clientX, ev.clientY);
+  anzeigeAktualisieren();
+  const kachel = $("zaehlerKachel");
+  kachel.classList.remove("zaehler-plopp");
+  void kachel.offsetWidth;
+  kachel.classList.add("zaehler-plopp");
+
+  if (gefunden >= SCHNEEMAENNER_ZIEL) levelGeschafft();
+}
+
+function effekt(x, y) {
+  for (let i = 0; i < 10; i++) {
+    const k = document.createElement("div");
+    k.className = "krumel";
+    const winkel = (Math.PI * 2 * i) / 10;
+    const weite = 40 + Math.random() * 40;
+    k.style.left = x - 6 + "px";
+    k.style.top = y - 6 + "px";
+    k.style.setProperty("--dx", Math.cos(winkel) * weite + "px");
+    k.style.setProperty("--dy", Math.sin(winkel) * weite + "px");
+    spielEl.appendChild(k);
+    setTimeout(() => k.remove(), 650);
+  }
+  const p = document.createElement("div");
+  p.className = "plus";
+  p.textContent = "+1";
+  p.style.left = x + "px";
+  p.style.top = y - 30 + "px";
+  spielEl.appendChild(p);
+  setTimeout(() => p.remove(), 850);
+}
+
+// ---------- Spielschleife ----------
+function schleife(jetzt) {
+  const dt = Math.min(100, jetzt - letzteZeit);   // nach Tab-Wechsel keine Riesensprünge
+  letzteZeit = jetzt;
+
+  if (laeuft) {
+    const lv = LEVEL[levelIndex];
+    restMs -= dt;
+
+    baeume.forEach((baum) => {
+      if (baum.aktiv) {
+        baum.restSichtbar -= dt;
+        if (baum.restSichtbar <= 0) verstecken(baum);
+      }
+    });
+
+    naechsterIn -= dt;
+    const aktive = baeume.filter((b) => b.aktiv).length;
+    if (naechsterIn <= 0 && aktive < lv.gleichzeitig) {
+      const frei = baeume
+        .map((b, i) => i)
+        .filter((i) => !baeume[i].aktiv && !baeume[i].smImg.classList.contains("getroffen") && i !== letzterBaum);
+      if (frei.length) {
+        const wahl = frei[Math.floor(Math.random() * frei.length)];
+        letzterBaum = wahl;
+        rausgucken(baeume[wahl], lv.sichtbar * (0.85 + Math.random() * 0.3));
+      }
+      naechsterIn = lv.abstand * (0.7 + Math.random() * 0.6);
+    }
+
+    if (restMs <= 0) {
+      restMs = 0;
+      zeitUm();
+    }
+    anzeigeAktualisieren();
+  }
+  requestAnimationFrame(schleife);
+}
+
+function anzeigeAktualisieren() {
+  $("levelNr").textContent = levelIndex + 1;
+  $("gefunden").textContent = gefunden;
+  $("sekunden").textContent = Math.ceil(restMs / 1000);
+  const anteil = restMs / (ZEIT_SEKUNDEN * 1000);
+  $("zeitfuell").style.width = anteil * 100 + "%";
+  $("zeitfuell").classList.toggle("knapp", restMs < 10000);
+}
+
+// ---------- Level starten und beenden ----------
+function levelStarten(index) {
+  levelIndex = index;
+  gefunden = 0;
+  restMs = ZEIT_SEKUNDEN * 1000;
+  naechsterIn = 600;
+  letzterBaum = -1;
+  waldBauen(LEVEL[index].baeume);
+  $("startSchirm").hidden = true;
+  $("infoSchirm").hidden = true;
+  $("anzeige").hidden = false;
+  anzeigeAktualisieren();
+  laeuft = true;
+}
+
+function allesVerstecken() {
+  laeuft = false;
+  baeume.forEach(verstecken);
+}
+
+function levelPunkte(ziel, geschafft) {
+  ziel.innerHTML = "";
+  LEVEL.forEach((_, i) => {
+    const s = document.createElement("span");
+    s.textContent = i + 1;
+    if (i < geschafft) s.className = "ok";
+    ziel.appendChild(s);
+  });
+}
+
+function infoZeigen(titel, text, knopf, aktion, geschafft) {
+  $("infoTitel").textContent = titel;
+  $("infoText").textContent = text;
+  $("infoKnopf").textContent = knopf;
+  $("infoKnopf").onclick = aktion;
+  levelPunkte($("infoLevel"), geschafft);
+  $("infoSchirm").hidden = false;
+}
+
+function levelGeschafft() {
+  allesVerstecken();
+  rekordSpeichern(levelIndex + 1);
+  const sekunden = Math.ceil(restMs / 1000);
+  if (levelIndex + 1 < LEVEL.length) {
+    infoZeigen(
+      "Level " + (levelIndex + 1) + " geschafft!",
+      "Alle " + SCHNEEMAENNER_ZIEL + " gefunden, und " + sekunden + " Sekunden waren noch übrig. Im nächsten Level gibt es mehr Bäume und die Schneemänner sind schneller.",
+      "Weiter zu Level " + (levelIndex + 2),
+      () => levelStarten(levelIndex + 1),
+      levelIndex + 1
+    );
+  } else {
+    infoZeigen(
+      "Du hast alle Level geschafft!",
+      "Kein Schneemann kann sich vor dir verstecken. Traust du dich nochmal?",
+      "Nochmal von vorn",
+      () => levelStarten(0),
+      LEVEL.length
+    );
+  }
+}
+
+function zeitUm() {
+  allesVerstecken();
+  const fehlen = SCHNEEMAENNER_ZIEL - gefunden;
+  infoZeigen(
+    "Zeit um!",
+    "Du hast " + gefunden + " von " + SCHNEEMAENNER_ZIEL + " Schneemännern gefunden. " +
+      (fehlen <= 5 ? "Nur noch " + fehlen + " mehr, dann klappt's!" : "Gut aufpassen, gleich nochmal!"),
+    "Level " + (levelIndex + 1) + " nochmal",
+    () => levelStarten(levelIndex),
+    levelIndex
+  );
+}
+
+// ---------- Start ----------
+function startSchirmFuellen() {
+  document.title = SPIELNAME;
+  spielEl.style.setProperty("--himmel", HIMMELFARBE);
+  document.documentElement.style.setProperty("--himmel", HIMMELFARBE);
+  $("titel").textContent = SPIELNAME;
+  $("erfinder").textContent = ERFINDER;
+  $("ziel").textContent = SCHNEEMAENNER_ZIEL;
+  document.querySelectorAll(".zielText").forEach((e) => (e.textContent = SCHNEEMAENNER_ZIEL));
+  document.querySelectorAll(".zeitText").forEach((e) => (e.textContent = ZEIT_SEKUNDEN));
+  const rekord = rekordLesen().level;
+  levelPunkte($("startLevel"), rekord);
+  $("rekord").textContent = rekord > 0
+    ? "Dein Rekord: " + rekord + " von " + LEVEL.length + " Level geschafft"
+    : LEVEL.length + " Level warten auf dich";
+}
+
+$("startKnopf").addEventListener("click", () => levelStarten(0));
+window.addEventListener("resize", waldAnordnen);
+
+startSchirmFuellen();
+flockenMachen();
+waldBauen(LEVEL[0].baeume);   // Wald schon hinter dem Startbildschirm zeigen
+requestAnimationFrame((t) => { letzteZeit = t; requestAnimationFrame(schleife); });
+</script>
+</body>
+</html>
