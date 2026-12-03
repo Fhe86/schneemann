@@ -81,6 +81,30 @@
   }
   @keyframes plus { from { transform: translate(-50%, 0); } to { transform: translate(-50%, -70px); opacity: 0; } }
 
+  /* Sprung-Level: Spielfigur und Hindernisse (Position setzt das Script) */
+  #strecke { position: absolute; inset: 0; pointer-events: none; }
+  .hindernis, .spieler { position: absolute; left: 0; bottom: 11vh; will-change: transform; }
+  .hindernis { z-index: 3; }
+  .spieler   { z-index: 4; }
+  .hindernis img, .spieler img { width: 100%; height: 100%; display: block; transform-origin: 50% 100%; }
+  .hindernis.wackeln img { animation: wackeln .35s ease-in-out; }
+  .kugel {
+    width: 100%; height: 100%; border-radius: 50%; border: 3px solid #1d3557; position: relative;
+    background: radial-gradient(circle at 35% 30%, #ffffff 0 30%, #e3eef7 62%, #c5d8e8 100%);
+    animation: rollen .9s linear infinite;
+  }
+  .kugel::after {
+    content: ""; position: absolute; width: 22%; height: 22%; left: 58%; top: 52%;
+    border-radius: 50%; background: #c5d8e8;
+  }
+  @keyframes rollen { to { transform: rotate(-360deg); } }
+  .spieler.autsch img { animation: autsch .6s ease-out forwards; }
+  @keyframes autsch {
+    20%  { transform: rotate(14deg); }
+    40%  { transform: rotate(-10deg); }
+    100% { transform: rotate(-80deg) translateX(-15%); }
+  }
+
   /* Anzeige oben */
   #anzeige {
     position: absolute; z-index: 30; left: 0; right: 0;
@@ -138,18 +162,29 @@
     font-size: 22px; font-weight: 900;
   }
   @media (orientation: portrait) and (max-width: 600px) { #quer { display: flex; } }
+  /* Handy quer: Karten kompakter, damit der Knopf sichtbar bleibt */
+  @media (max-height: 450px) {
+    .karte { padding: 12px 18px; }
+    .karte img.gross { height: 52px; }
+    .karte h1 { font-size: 26px; }
+    .karte p { font-size: 15px; margin: .3em 0; }
+    .level-punkte { margin: 4px 0; }
+    .level-punkte span { width: 30px; height: 30px; }
+    button.los { margin-top: 6px; padding: 8px 28px; font-size: 19px; }
+  }
 </style>
 </head>
 <body>
 <div id="spiel">
   <div id="flocken"></div>
   <div id="wald"></div>
+  <div id="strecke"></div>
   <div id="boden"></div>
 
   <div id="anzeige" hidden>
     <div class="kachel">Level <span id="levelNr">1</span></div>
-    <div class="kachel" id="zaehlerKachel"><img src="bilder/schneemann.png" alt=""> <span id="gefunden">0</span>&nbsp;/&nbsp;<span id="ziel">20</span></div>
-    <div class="kachel"><span id="sekunden">60</span>s <div id="zeitbalken"><div id="zeitfuell"></div></div></div>
+    <div class="kachel" id="zaehlerKachel"><img id="zaehlerBild" src="bilder/schneemann.png" alt=""> <span id="gefunden">0</span>&nbsp;/&nbsp;<span id="ziel">20</span></div>
+    <div class="kachel" id="zeitKachel"><span id="sekunden">60</span>s <div id="zeitbalken"><div id="zeitfuell"></div></div></div>
   </div>
 
   <div class="schirm" id="startSchirm">
@@ -158,6 +193,7 @@
       <h1 id="titel">Schneemann-Suche</h1>
       <p>Die Schneemänner verstecken sich hinter den Bäumen. Wenn einer hervorguckt: <b>schnell antippen!</b></p>
       <p>Finde <b><span class="zielText">20</span> Schneemänner</b> in <b><span class="zeitText">60</span> Sekunden</b>.</p>
+      <p id="springHinweis" hidden>Später wird es neu: Dann bist du selbst ein Schneemann und <b>springst über Bäume</b>!</p>
       <div class="level-punkte" id="startLevel"></div>
       <button class="los" id="startKnopf">Los geht's!</button>
       <p class="klein" id="rekord"></p>
@@ -193,16 +229,32 @@ const SCHNEEMAENNER_ZIEL = 20;   // So viele Schneemänner musst du finden
 const HIMMELFARBE = "#bfe3ff";   // Farbe vom Himmel (z.B. "#ffd6e0" für rosa)
 const TON_AN      = true;        // true = Plopp-Geräusch, false = leise
 
-// Die Level. Ihr könnt Zahlen ändern oder ein neues Level dazuschreiben.
+// Die Level. Jede Zeile ist ein Level. Ihr könnt Zahlen ändern
+// oder ein neues Level dazuschreiben.
+//
+// Such-Level (art: "suchen"): Schneemänner hinter Bäumen antippen
 //   baeume       = wie viele Bäume im Wald stehen
 //   sichtbar     = wie lange ein Schneemann rausguckt (1000 = 1 Sekunde)
 //   abstand      = wie oft ein neuer Schneemann kommt (kleiner = öfter)
 //   gleichzeitig = wie viele Schneemänner auf einmal rausgucken dürfen
+//
+// Sprung-Level (art: "springen"): Du bist der Schneemann und springst
+//   tempo      = wie schnell die Hindernisse kommen (größer = schneller)
+//   abstand    = Zeit zwischen zwei Hindernissen (1000 = 1 Sekunde)
+//   hoheBaeume = wie viele von 10 Hindernissen hohe Bäume sind
+//                (über die kommst du nur mit Doppelsprung!)
+//   ziel       = über so viele Hindernisse musst du springen
 const LEVEL = [
-  { baeume: 5, sichtbar: 1700, abstand: 1100, gleichzeitig: 2 },
-  { baeume: 7, sichtbar: 1250, abstand:  850, gleichzeitig: 2 },
-  { baeume: 9, sichtbar:  900, abstand:  650, gleichzeitig: 3 },
+  { art: "suchen",   baeume: 5, sichtbar: 1700, abstand: 1100, gleichzeitig: 2 },
+  { art: "suchen",   baeume: 7, sichtbar: 1250, abstand:  850, gleichzeitig: 2 },
+  { art: "suchen",   baeume: 9, sichtbar:  900, abstand:  650, gleichzeitig: 3 },
+  { art: "springen", tempo:  6, abstand: 1800, hoheBaeume: 1, ziel: 10 },
+  { art: "springen", tempo:  8, abstand: 1500, hoheBaeume: 3, ziel: 15 },
+  { art: "springen", tempo: 10, abstand: 1250, hoheBaeume: 4, ziel: 20 },
 ];
+
+// Mit welchem Level geht es los? Normal 1. Zum Ausprobieren z.B. 4.
+const START_LEVEL = 1;
 
 // =====================================================================
 //  Ab hier steckt das Spiel selbst. Ändern auf eigene Gefahr :-)
@@ -237,25 +289,28 @@ function rekordSpeichern(level) {
   } catch (e) { /* ohne Speicher geht das Spiel trotzdem */ }
 }
 
-// ---------- Plopp-Geräusch ----------
+// ---------- Geräusche ----------
 let audio = null;
-function plopp() {
+function ton(von, bis, dauer, form, laut) {
   if (!TON_AN) return;
   try {
     audio = audio || new (window.AudioContext || window.webkitAudioContext)();
     const osc = audio.createOscillator();
     const lautst = audio.createGain();
     const t = audio.currentTime;
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(700, t);
-    osc.frequency.exponentialRampToValueAtTime(220, t + 0.15);
-    lautst.gain.setValueAtTime(0.35, t);
-    lautst.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    osc.type = form;
+    osc.frequency.setValueAtTime(von, t);
+    osc.frequency.exponentialRampToValueAtTime(bis, t + dauer);
+    lautst.gain.setValueAtTime(laut, t);
+    lautst.gain.exponentialRampToValueAtTime(0.001, t + dauer + 0.03);
     osc.connect(lautst).connect(audio.destination);
     osc.start(t);
-    osc.stop(t + 0.2);
+    osc.stop(t + dauer + 0.05);
   } catch (e) { /* kein Ton möglich, egal */ }
 }
+const plopp = () => ton(700, 220, 0.15, "sine", 0.35);
+const hopp  = () => ton(320, 640, 0.10, "sine", 0.18);
+const rumms = () => ton(220, 60, 0.35, "triangle", 0.45);
 
 // ---------- Schneeflocken ----------
 function flockenMachen() {
@@ -365,10 +420,7 @@ function treffer(baum, ev) {
   plopp();
   effekt(ev.clientX, ev.clientY);
   anzeigeAktualisieren();
-  const kachel = $("zaehlerKachel");
-  kachel.classList.remove("zaehler-plopp");
-  void kachel.offsetWidth;
-  kachel.classList.add("zaehler-plopp");
+  zaehlerPloppen();
 
   if (gefunden >= SCHNEEMAENNER_ZIEL) levelGeschafft();
 }
@@ -395,40 +447,244 @@ function effekt(x, y) {
   setTimeout(() => p.remove(), 850);
 }
 
+// ---------- Sprung-Level ----------
+// Alle Maße in "Bildschirmhöhen": 0.2 = ein Fünftel der Bildschirmhöhe.
+// So springt der Schneemann auf Handy und iPad gleich hoch.
+const streckeEl     = $("strecke");
+const SPIELER_HOEHE = 0.20;              // so groß ist deine Spielfigur
+const SPIELER_X     = 0.22;              // so weit vom linken Rand steht sie
+const SPRUNG_KRAFT  = 1.48;              // ein Sprung schafft gut 0.24 hoch
+const SCHWERKRAFT   = 4.5;
+const HINDERNIS_ARTEN = {
+  klein: { hoehe: 0.15, seite: BAUM_SEITE, bild: "bilder/baum.png" },
+  kugel: { hoehe: 0.11, seite: 1 },
+  hoch:  { hoehe: 0.33, seite: BAUM_SEITE, bild: "bilder/baum.png" },  // nur mit Doppelsprung
+};
+
+let spieler     = null;                  // { el, y, vy, spruenge }
+let hindernisse = [];                    // { el, art, x, breite, hoehe, gezaehlt }
+let letztesHoch = false;
+let naechsteArt  = "klein";
+
+const istSprungLevel = () => LEVEL[levelIndex].art === "springen";
+const zielVon = (lv) => (lv.art === "springen" ? lv.ziel : SCHNEEMAENNER_ZIEL);
+
+function streckeLeeren() {
+  streckeEl.innerHTML = "";
+  spieler = null;
+  hindernisse = [];
+}
+
+function streckeAufbauen() {
+  streckeLeeren();
+  const el = document.createElement("div");
+  el.className = "spieler";
+  const img = document.createElement("img");
+  img.src = "bilder/schneemann.png";
+  img.alt = "Dein Schneemann";
+  img.draggable = false;
+  el.appendChild(img);
+  streckeEl.appendChild(el);
+  spieler = { el, y: 0, vy: 0, spruenge: 0 };
+  streckeAnordnen();
+}
+
+function streckeAnordnen() {
+  const H = spielEl.clientHeight;
+  if (spieler) {
+    spieler.el.style.height = SPIELER_HOEHE * H + "px";
+    spieler.el.style.width = SPIELER_HOEHE * SM_SEITE * H + "px";
+    spielerZeichnen();
+  }
+  hindernisse.forEach((h) => {
+    h.el.style.height = h.hoehe * H + "px";
+    h.el.style.width = h.breite * H + "px";
+    h.el.style.transform = "translateX(" + h.x * H + "px)";
+  });
+}
+
+function spielerZeichnen() {
+  const H = spielEl.clientHeight;
+  const kipp = spieler.y > 0 ? (spieler.vy > 0 ? -8 : 6) : 0;   // in der Luft leicht schräg
+  spieler.el.style.transform =
+    "translate(" + SPIELER_X * H + "px, " + -spieler.y * H + "px) rotate(" + kipp + "deg)";
+}
+
+function springen() {
+  if (!spieler || spieler.spruenge >= 2) return;   // höchstens Doppelsprung
+  spieler.vy = SPRUNG_KRAFT;
+  spieler.spruenge++;
+  hopp();
+}
+
+function artAuswuerfeln(lv) {
+  return Math.random() * 10 < lv.hoheBaeume ? "hoch" : (Math.random() < 0.5 ? "klein" : "kugel");
+}
+
+function hindernisSchicken(art) {
+  const H = spielEl.clientHeight;
+  const vorlage = HINDERNIS_ARTEN[art];
+  const el = document.createElement("div");
+  el.className = "hindernis";
+  if (art === "kugel") {
+    const k = document.createElement("div");
+    k.className = "kugel";
+    el.appendChild(k);
+  } else {
+    const img = document.createElement("img");
+    img.src = vorlage.bild;
+    img.alt = "";
+    img.draggable = false;
+    el.appendChild(img);
+  }
+  streckeEl.appendChild(el);
+  hindernisse.push({
+    el, art,
+    x: spielEl.clientWidth / H + 0.05,        // startet knapp rechts vom Bildschirm
+    hoehe: vorlage.hoehe,
+    breite: vorlage.hoehe * vorlage.seite,
+    gezaehlt: false,
+  });
+  letztesHoch = art === "hoch";
+  streckeAnordnen();
+}
+
+// Trefferflächen etwas kleiner als die Bilder, damit es fair bleibt
+function zusammenstoss(h) {
+  const sb = SPIELER_HOEHE * SM_SEITE;
+  const sLinks = SPIELER_X + sb * 0.2, sRechts = SPIELER_X + sb * 0.8;
+  const rand = h.art === "kugel" ? 0.12 : 0.25;
+  const hLinks = h.x + h.breite * rand, hRechts = h.x + h.breite * (1 - rand);
+  const hOben = h.hoehe * (h.art === "kugel" ? 0.85 : 0.9);
+  return sRechts > hLinks && sLinks < hRechts && spieler.y < hOben;
+}
+
+function sprungSchritt(dt) {
+  const lv = LEVEL[levelIndex];
+  const s = dt / 1000;
+
+  // Schneemann fliegt und fällt
+  if (spieler.y > 0 || spieler.vy > 0) {
+    spieler.vy -= SCHWERKRAFT * s;
+    spieler.y += spieler.vy * s;
+    if (spieler.y <= 0) { spieler.y = 0; spieler.vy = 0; spieler.spruenge = 0; }
+  }
+  spielerZeichnen();
+
+  // Neue Hindernisse schicken
+  naechsterIn -= dt;
+  if (naechsterIn <= 0) {
+    hindernisSchicken(naechsteArt);
+    naechsteArt = artAuswuerfeln(lv);
+    // Vor und nach einem hohen Baum mehr Platz: Zeit zum Landen und zum Anlauf
+    const mindestens = letztesHoch || naechsteArt === "hoch" ? 1300 : 900;
+    naechsterIn = Math.max(mindestens, lv.abstand * (0.75 + Math.random() * 0.6));
+  }
+
+  // Hindernisse bewegen, zählen, Zusammenstoß prüfen
+  const H = spielEl.clientHeight;
+  const weg = (lv.tempo / 10) * s;
+  const sb = SPIELER_HOEHE * SM_SEITE;
+  for (const h of hindernisse) {
+    h.x -= weg;
+    h.el.style.transform = "translateX(" + h.x * H + "px)";
+    if (zusammenstoss(h)) { umgefallen(h); return; }
+    if (!h.gezaehlt && h.x + h.breite * 0.75 < SPIELER_X + sb * 0.2) {
+      h.gezaehlt = true;
+      geschafftEinsMehr();
+      if (!laeuft) return;
+    }
+  }
+  hindernisse = hindernisse.filter((h) => {
+    if (h.x + h.breite < -0.1) { h.el.remove(); return false; }
+    return true;
+  });
+}
+
+function geschafftEinsMehr() {
+  gefunden++;
+  plopp();
+  const H = spielEl.clientHeight;
+  const sb = SPIELER_HOEHE * SM_SEITE;
+  const bodenPx = window.innerHeight * 0.11;   // passt zu bottom: 11vh im CSS
+  effekt((SPIELER_X + sb / 2) * H, H - bodenPx - (spieler.y + SPIELER_HOEHE) * H);
+  zaehlerPloppen();
+  if (gefunden >= zielVon(LEVEL[levelIndex])) levelGeschafft();
+}
+
+function umgefallen(h) {
+  laeuft = false;
+  rumms();
+  spieler.el.classList.add("autsch");
+  h.el.classList.add("wackeln");
+  const was = h.art === "kugel" ? "eine Schneekugel" : (h.art === "hoch" ? "einen hohen Baum" : "einen Baum");
+  const ziel = zielVon(LEVEL[levelIndex]);
+  setTimeout(() => {
+    infoZeigen(
+      "Autsch!",
+      "Du bist gegen " + was + " gestoßen. " + gefunden + " von " + ziel + " hast du geschafft." +
+        (h.art === "hoch" ? " Tipp: Bei hohen Bäumen in der Luft nochmal tippen!" : " Gleich nochmal!"),
+      "Level " + (levelIndex + 1) + " nochmal",
+      () => levelStarten(levelIndex),
+      levelIndex
+    );
+  }, 700);
+}
+
+function tippen(ev) {
+  if (!laeuft || !istSprungLevel()) return;
+  ev.preventDefault();
+  springen();
+}
+spielEl.addEventListener("pointerdown", tippen);
+window.addEventListener("keydown", (ev) => {
+  if (ev.code === "Space" || ev.code === "ArrowUp") {
+    if (laeuft && istSprungLevel()) {
+      ev.preventDefault();
+      if (!ev.repeat) springen();
+    }
+  }
+});
+
 // ---------- Spielschleife ----------
+function suchSchritt(dt) {
+  const lv = LEVEL[levelIndex];
+  restMs -= dt;
+
+  baeume.forEach((baum) => {
+    if (baum.aktiv) {
+      baum.restSichtbar -= dt;
+      if (baum.restSichtbar <= 0) verstecken(baum);
+    }
+  });
+
+  naechsterIn -= dt;
+  const aktive = baeume.filter((b) => b.aktiv).length;
+  if (naechsterIn <= 0 && aktive < lv.gleichzeitig) {
+    const frei = baeume
+      .map((b, i) => i)
+      .filter((i) => !baeume[i].aktiv && !baeume[i].smImg.classList.contains("getroffen") && i !== letzterBaum);
+    if (frei.length) {
+      const wahl = frei[Math.floor(Math.random() * frei.length)];
+      letzterBaum = wahl;
+      rausgucken(baeume[wahl], lv.sichtbar * (0.85 + Math.random() * 0.3));
+    }
+    naechsterIn = lv.abstand * (0.7 + Math.random() * 0.6);
+  }
+
+  if (restMs <= 0) {
+    restMs = 0;
+    zeitUm();
+  }
+}
+
 function schleife(jetzt) {
   const dt = Math.min(100, jetzt - letzteZeit);   // nach Tab-Wechsel keine Riesensprünge
   letzteZeit = jetzt;
 
   if (laeuft) {
-    const lv = LEVEL[levelIndex];
-    restMs -= dt;
-
-    baeume.forEach((baum) => {
-      if (baum.aktiv) {
-        baum.restSichtbar -= dt;
-        if (baum.restSichtbar <= 0) verstecken(baum);
-      }
-    });
-
-    naechsterIn -= dt;
-    const aktive = baeume.filter((b) => b.aktiv).length;
-    if (naechsterIn <= 0 && aktive < lv.gleichzeitig) {
-      const frei = baeume
-        .map((b, i) => i)
-        .filter((i) => !baeume[i].aktiv && !baeume[i].smImg.classList.contains("getroffen") && i !== letzterBaum);
-      if (frei.length) {
-        const wahl = frei[Math.floor(Math.random() * frei.length)];
-        letzterBaum = wahl;
-        rausgucken(baeume[wahl], lv.sichtbar * (0.85 + Math.random() * 0.3));
-      }
-      naechsterIn = lv.abstand * (0.7 + Math.random() * 0.6);
-    }
-
-    if (restMs <= 0) {
-      restMs = 0;
-      zeitUm();
-    }
+    if (istSprungLevel()) sprungSchritt(dt);
+    else suchSchritt(dt);
     anzeigeAktualisieren();
   }
   requestAnimationFrame(schleife);
@@ -437,20 +693,45 @@ function schleife(jetzt) {
 function anzeigeAktualisieren() {
   $("levelNr").textContent = levelIndex + 1;
   $("gefunden").textContent = gefunden;
+  $("ziel").textContent = zielVon(LEVEL[levelIndex]);
+  if (istSprungLevel()) return;               // Sprung-Level haben keine Uhr
   $("sekunden").textContent = Math.ceil(restMs / 1000);
   const anteil = restMs / (ZEIT_SEKUNDEN * 1000);
   $("zeitfuell").style.width = anteil * 100 + "%";
   $("zeitfuell").classList.toggle("knapp", restMs < 10000);
 }
 
+function zaehlerPloppen() {
+  const kachel = $("zaehlerKachel");
+  kachel.classList.remove("zaehler-plopp");
+  void kachel.offsetWidth;
+  kachel.classList.add("zaehler-plopp");
+}
+
 // ---------- Level starten und beenden ----------
+function kulisseBauen(index) {
+  const lv = LEVEL[index];
+  if (lv.art === "springen") {
+    waldBauen(0);
+    streckeAufbauen();
+  } else {
+    streckeLeeren();
+    waldBauen(lv.baeume);
+  }
+}
+
 function levelStarten(index) {
   levelIndex = index;
+  const sprung = istSprungLevel();
   gefunden = 0;
   restMs = ZEIT_SEKUNDEN * 1000;
-  naechsterIn = 600;
+  naechsterIn = sprung ? 1500 : 600;
   letzterBaum = -1;
-  waldBauen(LEVEL[index].baeume);
+  letztesHoch = false;
+  naechsteArt = sprung ? artAuswuerfeln(LEVEL[index]) : "klein";
+  kulisseBauen(index);
+  $("zeitKachel").hidden = sprung;
+  $("zaehlerBild").src = sprung ? "bilder/baum.png" : "bilder/schneemann.png";
   $("startSchirm").hidden = true;
   $("infoSchirm").hidden = true;
   $("anzeige").hidden = false;
@@ -485,24 +766,40 @@ function infoZeigen(titel, text, knopf, aktion, geschafft) {
 function levelGeschafft() {
   allesVerstecken();
   rekordSpeichern(levelIndex + 1);
-  const sekunden = Math.ceil(restMs / 1000);
-  if (levelIndex + 1 < LEVEL.length) {
-    infoZeigen(
-      "Level " + (levelIndex + 1) + " geschafft!",
-      "Alle " + SCHNEEMAENNER_ZIEL + " gefunden, und " + sekunden + " Sekunden waren noch übrig. Im nächsten Level gibt es mehr Bäume und die Schneemänner sind schneller.",
-      "Weiter zu Level " + (levelIndex + 2),
-      () => levelStarten(levelIndex + 1),
-      levelIndex + 1
-    );
-  } else {
+  const lv = LEVEL[levelIndex];
+  const naechstes = LEVEL[levelIndex + 1];
+
+  if (!naechstes) {
     infoZeigen(
       "Du hast alle Level geschafft!",
-      "Kein Schneemann kann sich vor dir verstecken. Traust du dich nochmal?",
+      "Kein Schneemann kann sich vor dir verstecken, und kein Baum hält dich auf. Traust du dich nochmal?",
       "Nochmal von vorn",
       () => levelStarten(0),
       LEVEL.length
     );
+    return;
   }
+
+  let text;
+  if (lv.art === "suchen") {
+    text = "Alle " + SCHNEEMAENNER_ZIEL + " gefunden, und " + Math.ceil(restMs / 1000) + " Sekunden waren noch übrig.";
+  } else {
+    text = "Du bist über alle " + lv.ziel + " Hindernisse gesprungen.";
+  }
+  if (naechstes.art === "springen" && lv.art !== "springen") {
+    text += " Jetzt bist du selbst der Schneemann! Tippen = springen. Zweimal tippen = Doppelsprung über hohe Bäume.";
+  } else if (naechstes.art === "springen") {
+    text += " Im nächsten Level kommen die Hindernisse schneller.";
+  } else {
+    text += " Im nächsten Level gibt es mehr Bäume und die Schneemänner sind schneller.";
+  }
+  infoZeigen(
+    "Level " + (levelIndex + 1) + " geschafft!",
+    text,
+    "Weiter zu Level " + (levelIndex + 2),
+    () => levelStarten(levelIndex + 1),
+    levelIndex + 1
+  );
 }
 
 function zeitUm() {
@@ -519,6 +816,8 @@ function zeitUm() {
 }
 
 // ---------- Start ----------
+const startIndex = Math.min(LEVEL.length, Math.max(1, Math.round(START_LEVEL) || 1)) - 1;
+
 function startSchirmFuellen() {
   document.title = SPIELNAME;
   spielEl.style.setProperty("--himmel", HIMMELFARBE);
@@ -528,19 +827,21 @@ function startSchirmFuellen() {
   $("ziel").textContent = SCHNEEMAENNER_ZIEL;
   document.querySelectorAll(".zielText").forEach((e) => (e.textContent = SCHNEEMAENNER_ZIEL));
   document.querySelectorAll(".zeitText").forEach((e) => (e.textContent = ZEIT_SEKUNDEN));
+  $("springHinweis").hidden = !LEVEL.some((lv) => lv.art === "springen");
   const rekord = rekordLesen().level;
   levelPunkte($("startLevel"), rekord);
   $("rekord").textContent = rekord > 0
-    ? "Dein Rekord: " + rekord + " von " + LEVEL.length + " Level geschafft"
+    ? "Dein Rekord: " + Math.min(rekord, LEVEL.length) + " von " + LEVEL.length + " Level geschafft"
     : LEVEL.length + " Level warten auf dich";
 }
 
-$("startKnopf").addEventListener("click", () => levelStarten(0));
-window.addEventListener("resize", waldAnordnen);
+$("startKnopf").addEventListener("click", () => levelStarten(startIndex));
+window.addEventListener("resize", () => { waldAnordnen(); streckeAnordnen(); });
 
 startSchirmFuellen();
 flockenMachen();
-waldBauen(LEVEL[0].baeume);   // Wald schon hinter dem Startbildschirm zeigen
+levelIndex = startIndex;
+kulisseBauen(startIndex);   // Wald oder Strecke schon hinter dem Startbildschirm zeigen
 requestAnimationFrame((t) => { letzteZeit = t; requestAnimationFrame(schleife); });
 </script>
 </body>
